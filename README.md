@@ -4,6 +4,10 @@
 
 An autonomous, multi-agent data analysis system powered by **LangGraph**, **Groq**, and **Streamlit**. Upload any CSV/Excel dataset, ask questions in plain English, and watch specialized AI agents plan, compute, analyze, and verify insights — all with full observability.
 
+**Result:** studying the wrong answers and fixing what each agent sees raised accuracy from **78.3% to 96.1%** on a 43-question benchmark (3 runs per question), with 29% fewer tokens. On questions never used for tuning, it rose from 68% to 92%.
+
+**Try it in one click:** open the [live app](https://multi-agent-data-analyst-qyzldehynt3vfjoyjumvev.streamlit.app/), press **Try it with sample sales data**, and pick one of the example questions.
+
 The same tools are also available to any AI assistant through an **[MCP server](#mcp-server)** (Claude Desktop, IDEs, other agents): exact deterministic analysis, read-only SQL, charts, sandboxed pandas, and the whole multi-agent pipeline as one tool.
 
 ---
@@ -100,7 +104,7 @@ Open your browser to `http://localhost:8501`.
 
 ## Usage
 
-1. **Upload** a CSV or Excel file using the file uploader.
+1. **Upload** a CSV or Excel file, or click **Try it with sample sales data** to start without one.
 2. **Ask** a question in the chat input (e.g., "What are the top 5 products by revenue?").
 3. **Watch** the agents work in the sidebar trace panel.
 4. **Respond** if the system asks for clarification (human-in-the-loop).

@@ -3,6 +3,7 @@ Multi-Agent Data Analyst — Streamlit Frontend
 
 Features:
   - CSV/Excel file upload with auto-profiling
+  - One-click sample dataset with example questions, for visitors without a file
   - Chat interface for natural-language queries
   - Collapsible agent trace panel (sidebar) with per-node details
   - Human-in-the-loop: pause/resume when Critic escalates
@@ -28,6 +29,14 @@ import streamlit as st
 from langgraph.types import Command
 
 from tools.config import get_env
+
+SAMPLE_DIR = Path(_PROJECT_ROOT) / "sample_data"
+SAMPLE_FILE = "sales_sample.csv"
+SAMPLE_QUESTIONS = [
+    "Which product category generates the most revenue?",
+    "Which region had the highest total profit in 2025?",
+    "Show total revenue by category as a bar chart.",
+]
 
 # ── Page Configuration ──────────────────────────────────────────────
 
@@ -167,6 +176,8 @@ def _init_session_state() -> None:
         "awaiting_human_input": False,
         "human_question": "",
         "graph_state": None,
+        "using_sample": False,
+        "sample_error": "",
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -188,6 +199,36 @@ def _load_graph():
             dataset_id=st.session_state.dataset_id,
         )
     return st.session_state.graph
+
+
+def _store_dataset(registry, dataset_id: str, *, sample: bool) -> None:
+    """Make a registered dataset the session's active one and start a fresh chat."""
+    st.session_state.registry = registry
+    st.session_state.dataset_id = dataset_id
+    st.session_state.df = registry.get_dataframe(dataset_id)
+    st.session_state.profile = registry.get_profile(dataset_id)
+    st.session_state.profile_text = registry.get_profile_text(dataset_id)
+    st.session_state.using_sample = sample
+    st.session_state.chat_history = []
+    st.session_state.trace_logs = []
+    st.session_state.graph = None
+    st.session_state.graph_state = None
+    st.session_state.thread_id = str(uuid.uuid4())
+    st.session_state.awaiting_human_input = False
+    st.session_state.human_question = ""
+
+
+def _load_sample() -> None:
+    """Button callback: load the bundled sales data, so no upload is needed."""
+    from core.datasets import DatasetRegistry
+
+    try:
+        registry = DatasetRegistry(data_dir=SAMPLE_DIR)
+        info = registry.register_file(SAMPLE_FILE)
+        _store_dataset(registry, info.dataset_id, sample=True)
+        st.session_state.sample_error = ""
+    except Exception as e:
+        st.session_state.sample_error = str(e)
 
 
 def _render_plot(plot_base64: str) -> None:
@@ -439,7 +480,8 @@ def main():
             key="file_uploader",
         )
 
-        if uploaded_file and st.session_state.df is None:
+        # An upload replaces the sample dataset, but not an earlier upload.
+        if uploaded_file and (st.session_state.df is None or st.session_state.using_sample):
             max_mb = int(get_env("MAX_UPLOAD_MB", "50"))
             if uploaded_file.size > max_mb * 1024 * 1024:
                 st.error(f"File too large. Maximum size: {max_mb} MB")
@@ -454,15 +496,8 @@ def main():
                         # session_state, so it is scoped to this browser session.
                         registry = DatasetRegistry(max_bytes=max_mb * 1024 * 1024)
                         info = registry.register_upload(uploaded_file, uploaded_file.name)
-                        df = registry.get_dataframe(info.dataset_id)
-                        profile = registry.get_profile(info.dataset_id)
-                        profile_text = registry.get_profile_text(info.dataset_id)
-
-                        st.session_state.registry = registry
-                        st.session_state.dataset_id = info.dataset_id
-                        st.session_state.df = df
-                        st.session_state.profile = profile
-                        st.session_state.profile_text = profile_text
+                        _store_dataset(registry, info.dataset_id, sample=False)
+                        profile = st.session_state.profile
 
                         st.success(
                             f"✅ Loaded **{profile['_rows']}** rows × "
@@ -470,6 +505,22 @@ def main():
                         )
                     except Exception as e:
                         st.error(f"Failed to load file: {e}")
+
+        if st.session_state.df is None:
+            st.button(
+                "✨ Try it with sample sales data",
+                key="load_sample",
+                type="primary",
+                on_click=_load_sample,
+                help="Loads 500 made-up sales transactions. No file needed.",
+            )
+            if st.session_state.sample_error:
+                st.error(f"Failed to load the sample data: {st.session_state.sample_error}")
+        elif st.session_state.using_sample:
+            st.success(
+                "✅ Sample sales data loaded (500 made-up transactions). "
+                "Upload your own file at any time to replace it."
+            )
 
     # ── Dataset Preview ─────────────────────────────────────────────
     if st.session_state.df is not None:
@@ -542,10 +593,18 @@ def main():
 
         # Normal chat input
         else:
-            if query := st.chat_input(
-                "Ask about your data...",
-                key="chat_input",
-            ):
+            example_slot = st.empty()
+            clicked = None
+            if st.session_state.using_sample and not st.session_state.chat_history:
+                with example_slot.container():
+                    st.caption("Try one of these questions, or type your own:")
+                    for i, question in enumerate(SAMPLE_QUESTIONS):
+                        if st.button(question, key=f"sample_question_{i}"):
+                            clicked = question
+
+            query = st.chat_input("Ask about your data...", key="chat_input") or clicked
+            if query:
+                example_slot.empty()
                 st.session_state.chat_history.append(
                     {"role": "user", "content": query}
                 )
@@ -563,7 +622,7 @@ def main():
                 if success:
                     st.rerun()
     else:
-        st.info("👆 Upload a CSV or Excel file to get started.")
+        st.info("👆 Upload a CSV or Excel file, or try the sample data, to get started.")
 
 
 if __name__ == "__main__":

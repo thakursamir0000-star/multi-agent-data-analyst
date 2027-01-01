@@ -7,6 +7,7 @@ up with the same DatasetRegistry calls the upload branch makes.
 
 import json
 from contextlib import ExitStack
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -100,3 +101,74 @@ class TestApp:
         assert "the dataset is the table sales_sample" in system_prompt
         output = at.session_state["graph_state"]["code_outputs"][0]
         assert output["tool"] == "make_chart" and output["error"] is None
+
+
+def _button(at: AppTest, key: str):
+    return next(b for b in at.button if b.key == key)
+
+
+class TestSampleData:
+    def test_one_click_loads_sample_and_offers_questions(self):
+        at = AppTest.from_file(APP, default_timeout=60).run()
+        _button(at, "load_sample").click().run()
+
+        assert not at.exception
+        assert len(at.session_state["df"]) == 500
+        assert at.session_state["using_sample"] is True
+        assert any("Sample sales data loaded" in s.value for s in at.success)
+        keys = [b.key for b in at.button]
+        assert "load_sample" not in keys
+        assert [k for k in keys if k and k.startswith("sample_question_")] == [
+            "sample_question_0", "sample_question_1", "sample_question_2"
+        ]
+
+    def test_sample_question_runs_once(self):
+        at = AppTest.from_file(APP, default_timeout=60).run()
+        _button(at, "load_sample").click().run()
+        question = _button(at, "sample_question_0").label
+        coder_llm = _llm(json.dumps({
+            "tool": "group_aggregate",
+            "arguments": {"group_by": ["category"], "metrics": [{"column": "revenue", "func": "sum"}]},
+        }))
+        llms = {
+            "agents.planner.ChatGroq": _llm('["Total revenue by category"]'),
+            "agents.coder.ChatGroq": coder_llm,
+            "agents.analyst.ChatGroq": _llm("Services leads revenue."),
+            "agents.critic.ChatGroq": _llm(
+                '{"verdict": "PASS", "issues": [], "suggestion": "", "is_ambiguous": false}'
+            ),
+        }
+        with ExitStack() as stack:
+            for target, llm in llms.items():
+                stack.enter_context(patch(target, return_value=llm))
+            stack.enter_context(patch("tools.observability._write_to_disk"))
+            _button(at, "sample_question_0").click().run()
+            at.run()  # a later rerun must not ask the question again
+
+        assert not at.exception
+        history = at.session_state["chat_history"]
+        assert history == [
+            {"role": "user", "content": question},
+            {"role": "assistant", "content": "Services leads revenue."},
+        ]
+        assert not any((b.key or "").startswith("sample_question_") for b in at.button)
+
+    def test_no_sample_button_after_an_upload(self):
+        at = _loaded_app().run()
+        assert not any(b.key == "load_sample" for b in at.button)
+        assert not any((b.key or "").startswith("sample_question_") for b in at.button)
+
+    def test_upload_replaces_the_sample(self):
+        csv = b"city,sales\nLucknow,10\nPune,20\n"
+        upload = BytesIO(csv)
+        upload.name, upload.size = "mine.csv", len(csv)
+        at = AppTest.from_file(APP, default_timeout=60).run()
+        _button(at, "load_sample").click().run()
+        at.session_state["chat_history"] = [{"role": "user", "content": "old question"}]
+        with patch("streamlit.file_uploader", return_value=upload):
+            at.run()
+
+        assert not at.exception
+        assert list(at.session_state["df"].columns) == ["city", "sales"]
+        assert at.session_state["using_sample"] is False
+        assert at.session_state["chat_history"] == []
