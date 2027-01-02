@@ -10,6 +10,14 @@ An autonomous, multi-agent data analysis system powered by **LangGraph**, **Groq
 
 The same tools are also available to any AI assistant through an **[MCP server](#mcp-server)** (Claude Desktop, IDEs, other agents): exact deterministic analysis, read-only SQL, charts, sandboxed pandas, and the whole multi-agent pipeline as one tool.
 
+![The app answering "Show total revenue by category as a bar chart" with a summary and a chart; the sidebar lists the Planner, Coder, Analyst and Critic steps](docs/images/answer-with-chart.png)
+
+**Every agent step is shown, with its time and tokens:**
+
+![The Agent Trace sidebar with the Planner and Coder steps open, showing input, output, time and tokens](docs/images/agent-trace.png)
+
+*Screenshots from the live app with the sample sales data.*
+
 ---
 
 ## Architecture
